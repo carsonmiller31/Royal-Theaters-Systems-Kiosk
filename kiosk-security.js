@@ -168,6 +168,7 @@ const IPC_POLICY = {
   'check-for-updates': { from: ['admin'], unlocked: true },
   'open-driver-setup': { from: ['admin'], unlocked: true },
   'force-kill-app': { from: ['admin'], unlocked: true },
+  'test-print': { from: ['admin'], unlocked: true },
 
   'get-driver-status': { from: ['driver'] },
   'mark-driver-installed': { from: ['driver'] },

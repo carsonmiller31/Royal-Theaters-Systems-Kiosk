@@ -479,6 +479,22 @@
                     </div>
                     <div id="settingsMessage" class="status-row success"></div>
                 </div>
+
+                <div class="form-card">
+                    <div class="card-title">Receipt Printing</div>
+                    <div class="form-group">
+                        <label>Print Mode</label>
+                        <div class="env-options">
+                            <label class="env-option"><input type="radio" name="printMode" id="printFast" value="fast"> Fast (direct)</label>
+                            <label class="env-option"><input type="radio" name="printMode" id="printDriver" value="driver"> Windows driver</label>
+                        </div>
+                        <div class="helper-text">Fast sends receipts straight to the AURES printer and prints in under a second. If it fails, the kiosk prints through the Windows driver instead (several seconds). Choose Windows driver only if fast receipts come out wrong.</div>
+                    </div>
+                    <div class="form-group">
+                        <button class="btn btn-driver" type="button" onclick="testPrint()">🧾 Test Print</button>
+                        <div id="printMessage" class="status-row success"></div>
+                    </div>
+                </div>
             </div>
             <div class="button-group">
                 <button class="btn btn-cancel" onclick="showHomeForm()">Back</button>
@@ -583,6 +599,10 @@
             document.getElementById('authForm').style.display = 'none';
             document.getElementById('settingsForm').style.display = 'block';
 
+            const printMode = currentSettings.printMode === 'driver' ? 'driver' : 'fast';
+            document.getElementById(printMode === 'driver' ? 'printDriver' : 'printFast').checked = true;
+            document.getElementById('printMessage').textContent = '';
+
             const appUrlInput = document.getElementById('appUrl');
             const currentUrl = currentSettings.appUrl || '';
             appUrlInput.value = currentUrl;
@@ -620,7 +640,8 @@
             }
 
             const settings = {
-                appUrl
+                appUrl,
+                printMode: selectedPrintMode()
             };
 
             if (newPassword) {
@@ -642,6 +663,29 @@
             } catch (error) {
                 messageEl.textContent = 'Error saving settings';
                 messageEl.className = 'error';
+            }
+        }
+
+        function selectedPrintMode() {
+            return document.getElementById('printDriver').checked ? 'driver' : 'fast';
+        }
+
+        async function testPrint() {
+            const messageEl = document.getElementById('printMessage');
+            const mode = selectedPrintMode();
+            messageEl.textContent = 'Printing…';
+            messageEl.className = 'status-row success';
+            try {
+                const result = await window.electronAPI.testPrint(mode);
+                if (result && result.ok) {
+                    messageEl.textContent = `Sent to the printer in ${(result.ms / 1000).toFixed(1)} s (${mode === 'driver' ? 'Windows driver' : 'fast'}).`;
+                } else {
+                    messageEl.textContent = `Test print failed: ${(result && result.error) || 'unknown error'}`;
+                    messageEl.className = 'status-row error';
+                }
+            } catch (error) {
+                messageEl.textContent = 'Test print failed';
+                messageEl.className = 'status-row error';
             }
         }
 

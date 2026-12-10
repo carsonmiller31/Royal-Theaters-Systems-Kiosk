@@ -11,7 +11,10 @@ class SettingsManager {
     this.defaults = {
       appUrl: 'https://systems.royaltheaters.com/showtimes/kiosk',
       hasSeenDriverPrompt: false,
-      driverInstalled: false
+      driverInstalled: false,
+      // 'fast' sends raw ESC/POS straight to the receipt printer (fast-print.js);
+      // 'driver' is Chromium's print through the Windows driver, seconds slower.
+      printMode: 'fast'
     };
     this.settings = this.loadSettings();
     this.migrateAdminPassword();
@@ -117,9 +120,12 @@ class SettingsManager {
     return { ...this.settings };
   }
 
-  // Only the two values the admin panel edits can be changed here.
+  // Only the values the admin panel edits can be changed here.
   updateSettings(newSettings) {
-    const { appUrl, adminPassword } = newSettings || {};
+    const { appUrl, adminPassword, printMode } = newSettings || {};
+    if (printMode !== undefined && printMode !== 'fast' && printMode !== 'driver') {
+      return { ok: false, error: 'Unknown print mode.' };
+    }
     if (appUrl !== undefined && appUrl !== this.settings.appUrl) {
       const check = checkNewAppUrl(appUrl);
       if (!check.ok) return check;
@@ -129,6 +135,7 @@ class SettingsManager {
       if (!check.ok) return check;
     }
     if (appUrl !== undefined) this.settings.appUrl = appUrl.trim();
+    if (printMode !== undefined) this.settings.printMode = printMode;
     if (adminPassword !== undefined) return this.setPassword(adminPassword);
     return this.saveSettings() ? { ok: true } : { ok: false, error: 'Could not save settings.' };
   }

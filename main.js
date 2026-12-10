@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, ipcMain, globalShortcut, session } = require('electron');
 let autoUpdater; // lazily required after app context is ready
 const SettingsManager = require('./settings');
+const { createFastPrinter } = require('./fast-print');
 const {
   AttemptLimiter,
   isAllowedMainNavigation,
@@ -19,6 +20,7 @@ let updateWindow;
 let driverWindow;
 let timeclockWindow;
 let settings;
+let fastPrinter;
 let pendingUpdateInfo;
 let isQuitting = false;
 let updateReadyToInstall = false;
@@ -174,6 +176,9 @@ function createWindow() {
   if (process.platform === 'win32') {
     maybeShowDriverSetup();
   }
+
+  fastPrinter = createFastPrinter({ BrowserWindow, webPreferences: secureWebPreferences() });
+  if (fastPrinter.supported && settings.get('printMode') !== 'driver') fastPrinter.warmUp();
   
   // Handle window close event
   mainWindow.on('close', (event) => {
@@ -182,6 +187,8 @@ function createWindow() {
       gracefulShutdown();
     }
   });
+  // The fast printer's hidden window must not keep the app alive on its own.
+  mainWindow.on('closed', () => fastPrinter.stop());
   
   registerAdminShortcut();
   setupAutoUpdater();
@@ -474,22 +481,10 @@ app.on('web-contents-created', (_, contents) => {
 
 app.whenReady().then(createWindow);
 
-// SIMPLE PRINT HANDLER
-guardedHandle('print', async (event, htmlContent) => {
-  console.log('PRINT REQUEST received');
-  if (typeof htmlContent !== 'string') throw new Error('Nothing to print');
-  
-  try {
-    // Create simple print window
-    // Receipts carry no scripts, so nothing in one gets to run.
-    const printWin = new BrowserWindow({ 
-      show: false,
-      webPreferences: secureWebPreferences({ javascript: false })
-    });
-    restrictNavigation(printWin.webContents, stayOnLocalPage);
-    
-    // Create proper HTML with styling for printing
-    const printHTML = `
+// PRINTING
+// Receipts get the same page wrapper on both paths.
+function receiptPage(htmlContent) {
+  return `
       <!DOCTYPE html>
       <html>
       <head>
@@ -514,15 +509,24 @@ guardedHandle('print', async (event, htmlContent) => {
       </body>
       </html>
     `;
-    
+}
+
+// Fast path: render it ourselves and send raw ESC/POS (fast-print.js).
+// Driver path: Chromium's silent print through the Windows driver. Slow (seconds),
+// but it is the fallback for anything the fast path can't do.
+async function driverPrint(printHTML) {
+  // Receipts carry no scripts, so nothing in one gets to run.
+  const printWin = new BrowserWindow({
+    show: false,
+    webPreferences: secureWebPreferences({ javascript: false })
+  });
+  restrictNavigation(printWin.webContents, stayOnLocalPage);
+  try {
     // Load the HTML content
     await printWin.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(printHTML)}`);
     
-    // Wait for content to load
-    await new Promise(resolve => setTimeout(resolve, 500));
-    
     // Print to default printer, silent, with receipt-sized margins
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       printWin.webContents.print({
         silent: true,
         margins: { marginType: 'none' },
@@ -542,15 +546,59 @@ guardedHandle('print', async (event, htmlContent) => {
       });
     });
   } catch (error) {
-    console.log('❌ PRINT ERROR:', error);
+    if (!printWin.isDestroyed()) printWin.close();
     throw error;
+  }
+}
+
+async function printReceipt(htmlContent, { mode = settings.get('printMode') } = {}) {
+  const page = receiptPage(htmlContent);
+  if (mode !== 'driver' && fastPrinter && fastPrinter.supported) {
+    try {
+      await fastPrinter.print(page);
+      return true;
+    } catch (error) {
+      console.log('Fast print failed:', error.message);
+      // A job the printer may already have would come out twice through the driver.
+      if (mode === 'fast-only' || error.maybePrinted) throw error;
+      console.log('Using the printer driver instead');
+    }
+  }
+  return driverPrint(page);
+}
+
+guardedHandle('print', async (event, htmlContent) => {
+  if (typeof htmlContent !== 'string') throw new Error('Nothing to print');
+  return printReceipt(htmlContent);
+});
+
+const TEST_RECEIPT = `
+  <div style="text-align:center;font-size:18px;font-weight:bold">ROYAL THEATERS</div>
+  <div style="text-align:center">Printer test</div>
+  <hr style="border:0;border-top:1px dashed #000">
+  <div style="display:flex;justify-content:space-between"><span>Large Popcorn</span><span>$9.50</span></div>
+  <div style="display:flex;justify-content:space-between"><span>Medium Pop</span><span>$6.25</span></div>
+  <hr style="border:0;border-top:1px dashed #000">
+  <div style="text-align:center">If this printed fast and reads cleanly,<br>fast printing works on this kiosk.</div>
+`;
+
+// Admin "Test print": prints one sample through the chosen path, and says how long it took.
+guardedHandle('test-print', async (_, mode) => {
+  const chosen = mode === 'driver' ? 'driver' : 'fast-only';
+  const started = Date.now();
+  try {
+    await printReceipt(TEST_RECEIPT, { mode: chosen });
+    return { ok: true, ms: Date.now() - started };
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
   }
 });
 
 // ADMIN HANDLERS
 function adminSettingsView() {
   return {
-    appUrl: settings.get('appUrl')
+    appUrl: settings.get('appUrl'),
+    printMode: settings.get('printMode')
   };
 }
 
@@ -861,6 +909,7 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (fastPrinter) fastPrinter.stop();
 });
 
 // Handle app activation (macOS)

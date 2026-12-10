@@ -61,6 +61,17 @@ APP_URL=http://192.168.1.186:3000 npm start
 
 The app will automatically detect and prefer AURES ODP333 printers if available.
 
+### Fast printing
+
+Receipts print through `fast-print.js`: the kiosk renders the receipt to a 576-dot
+picture itself and sends it to the default printer as raw ESC/POS (via a small
+PowerShell/winspool helper), skipping Chromium's print pipeline and the Windows
+driver. That takes well under a second instead of ~5. If the fast path fails before
+the printer has the job, the receipt prints through the driver as before.
+
+Admin panel → Receipt Printing switches between Fast and Windows driver and has a
+Test Print button that reports how long the print took.
+
 ## Deployment
 
 The built application includes:

@@ -110,3 +110,13 @@ test('a corrupt config file falls back to defaults without a password', () => {
   assert.equal(s.hasPassword(), false);
   assert.ok(s.get('appUrl'));
 });
+
+test('print mode defaults to fast and only takes fast or driver', () => {
+  const d = device({ appUrl: URL_OK });
+  const s = d.open();
+  assert.equal(s.get('printMode'), 'fast');
+  assert.equal(s.updateSettings({ printMode: 'driver' }).ok, true);
+  assert.equal(d.onDisk().printMode, 'driver');
+  assert.equal(s.updateSettings({ printMode: 'raw; rm -rf' }).ok, false);
+  assert.equal(d.open().get('printMode'), 'driver');
+});

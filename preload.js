@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   validatePassword: (password) => ipcRenderer.invoke('validate-password', password),
   setInitialPassword: (password) => ipcRenderer.invoke('set-initial-password', password),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  testPrint: (mode) => ipcRenderer.invoke('test-print', mode),
   closeAdmin: () => ipcRenderer.invoke('close-admin'),
   // Update functions
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
