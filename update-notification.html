@@ -116,8 +116,8 @@
         .btn-install {
             background: #28a745;
             color: white;
-            display: none;
         }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; }
         
         .btn-install:hover {
             background: #218838;
@@ -140,111 +140,52 @@
 <body>
     <div class="update-container">
         <div class="update-icon">🔄</div>
-        <h1 class="update-title">Update Available</h1>
-        <p class="update-message">A new version of Royal Theaters Systems is available.</p>
-        
+        <h1 class="update-title">Update Ready</h1>
+        <p class="update-message" id="updateMessage">A new version of Royal Theaters Systems has downloaded and is ready to install.</p>
+
         <div class="version-info" id="versionInfo">
-            Checking version...
+            Restarting takes about 15 seconds.
         </div>
-        
+
         <div class="progress-container" id="progressContainer">
-            <div class="progress-bar">
-                <div class="progress-fill" id="progressFill"></div>
-            </div>
-            <div class="progress-text" id="progressText">Downloading...</div>
+            <div class="progress-text">Installing, the kiosk will come right back...</div>
         </div>
-        
+
         <div class="button-group">
-            <button class="btn btn-later" onclick="closeUpdate()">Later</button>
-            <button class="btn btn-download" id="downloadBtn" onclick="downloadUpdate()">Download Update</button>
-            <button class="btn btn-install hidden" id="installBtn" onclick="installUpdate()">Install & Restart</button>
+            <button class="btn btn-later" id="laterBtn" onclick="closeUpdate()">Later</button>
+            <button class="btn btn-install" id="installBtn" onclick="installUpdate()">Restart Now</button>
         </div>
     </div>
 
     <script>
-        let updateInfo = null;
-
-        // Listen for update events from main process
         window.addEventListener('DOMContentLoaded', () => {
-            // Get update info from main process
-            window.electronAPI.getUpdateInfo().then(info => {
-                if (info) {
-                    updateInfo = info;
-                    document.getElementById('versionInfo').textContent = `Version ${info.version} is ready to download`;
+            window.electronAPI.getUpdateInfo().then((info) => {
+                if (info && info.version) {
+                    document.getElementById('updateMessage').textContent =
+                        `Version ${info.version} of Royal Theaters Systems has downloaded and is ready to install.`;
                 }
             });
         });
 
-        // Listen for progress updates
-        if (window.electronAPI.onDownloadProgress) {
-            window.electronAPI.onDownloadProgress((progress) => {
-                updateDownloadProgress(progress);
-            });
-        }
-
-        // Listen for download complete
-        if (window.electronAPI.onUpdateDownloaded) {
-            window.electronAPI.onUpdateDownloaded(() => {
-                showInstallButton();
-            });
-        }
-
-        async function downloadUpdate() {
-            const downloadBtn = document.getElementById('downloadBtn');
-            const progressContainer = document.getElementById('progressContainer');
-            
-            downloadBtn.disabled = true;
-            downloadBtn.textContent = 'Downloading...';
-            progressContainer.style.display = 'block';
-            
-            try {
-                const result = await window.electronAPI.downloadUpdate();
-                if (!result) {
-                    downloadBtn.disabled = false;
-                    downloadBtn.textContent = 'Download Failed - Retry';
-                    progressContainer.style.display = 'none';
-                }
-            } catch (error) {
-                console.error('Download error:', error);
-                downloadBtn.disabled = false;
-                downloadBtn.textContent = 'Download Failed - Retry';
-                progressContainer.style.display = 'none';
+        async function installUpdate() {
+            document.getElementById('installBtn').disabled = true;
+            document.getElementById('laterBtn').disabled = true;
+            document.getElementById('progressContainer').style.display = 'block';
+            const ok = await window.electronAPI.installUpdate();
+            if (ok === false) {
+                document.getElementById('installBtn').disabled = false;
+                document.getElementById('laterBtn').disabled = false;
+                document.getElementById('progressContainer').style.display = 'none';
             }
         }
 
-        function updateDownloadProgress(progress) {
-            const progressFill = document.getElementById('progressFill');
-            const progressText = document.getElementById('progressText');
-            
-            const percent = Math.round(progress.percent);
-            progressFill.style.width = `${percent}%`;
-            progressText.textContent = `Downloading... ${percent}%`;
-        }
-
-        function showInstallButton() {
-            const downloadBtn = document.getElementById('downloadBtn');
-            const installBtn = document.getElementById('installBtn');
-            const progressText = document.getElementById('progressText');
-            
-            downloadBtn.style.display = 'none';
-            installBtn.style.display = 'block';
-            installBtn.classList.remove('hidden');
-            progressText.textContent = 'Download complete!';
-        }
-
-        async function installUpdate() {
-            await window.electronAPI.installUpdate();
-        }
-
+        // Later: it installs at the next restart, or by itself overnight.
         function closeUpdate() {
             window.electronAPI.closeUpdate();
         }
 
-        // Close on escape key
         window.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-                closeUpdate();
-            }
+            if (e.key === 'Escape') closeUpdate();
         });
     </script>
 </body>

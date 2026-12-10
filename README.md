@@ -95,3 +95,12 @@ document.getElementById('openTimeclockBtn').addEventListener('click', () => {
 Notes:
 - The popup uses a persistent session partition (`persist:timeclock`) so cookies and storage persist across app restarts.
 - The window is always on top and can be closed with the standard close button. You can also programmatically close it via `window.electronAPI?.closeTimeclock()`.
+
+## Updates
+
+Kiosks check GitHub Releases at launch and every 30 minutes, and download a new
+version in the background. When it has downloaded, a "Restart Now / Later" prompt
+appears. Later means it installs at the next restart, or by itself between 3 and
+5 AM. The installer is one-click and per-user, and updates run it silently, so
+nobody sees a wizard or an "all users" question. Publish with `npm run release:win`
+(see the root repo's `tools/windows-signing/README.md`).

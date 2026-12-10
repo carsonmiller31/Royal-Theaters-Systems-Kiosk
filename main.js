@@ -24,6 +24,10 @@ let fastPrinter;
 let pendingUpdateInfo;
 let isQuitting = false;
 let updateReadyToInstall = false;
+let promptedVersion = null;
+const UPDATE_CHECK_MS = 30 * 60 * 1000;
+// Local hours (the kiosk's clock) when a waiting update installs by itself.
+const NIGHT_INSTALL_HOURS = [3, 4];
 let appUrl = '';
 // The saved URL plus wherever it redirected to when the app started.
 const trustedAppUrls = [];
@@ -263,97 +267,84 @@ function setupAutoUpdater() {
     });
   }
   
-  // Configure auto-updater
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = false;
+  // Updates download on their own in the background. Once one is ready the kiosk
+  // asks "Restart now?"; if staff say Later it installs at the next restart, or by
+  // itself overnight. The installer runs silently: no wizard, no questions.
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = process.env.ALLOW_PRERELEASE === 'true';
   autoUpdater.allowDowngrade = false;
-  
-  // No GH_TOKEN required for public GitHub updates; we always use public GitHub releases via gh CLI
-  console.log('ℹ️ Using public GitHub releases (no GH_TOKEN).');
 
   // Set the update server URL
   const UPDATE_PROVIDER = (process.env.UPDATE_PROVIDER || '').toLowerCase();
   const UPDATE_URL = process.env.UPDATE_URL;
   if (UPDATE_PROVIDER === 'generic' && UPDATE_URL) {
-    console.log('🔗 Using GENERIC update provider:', UPDATE_URL);
+    console.log('Using GENERIC update provider:', UPDATE_URL);
     autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL });
   } else {
-    console.log('🔗 Using GITHUB update provider (public): carsonmiller31/Royal-Theaters-Systems-Kiosk');
-    autoUpdater.setFeedURL({
-      provider: 'github',
-      owner: 'carsonmiller31',
-      repo: 'Royal-Theaters-Systems-Kiosk'
-    });
+    autoUpdater.setFeedURL({ provider: 'github', owner: 'carsonmiller31', repo: 'Royal-Theaters-Systems-Kiosk' });
   }
-  
-  // Check for updates on startup (after 3 seconds)
-  setTimeout(() => {
-    autoUpdater.checkForUpdatesAndNotify()
-      .catch((err) => {
-        console.log('checkForUpdatesAndNotify error:', err);
-      });
-  }, 3000);
-  
-  // Auto-updater events
+
+  const checkNow = () => {
+    // Once an update is downloaded there is nothing more to fetch until it installs.
+    if (updateReadyToInstall) return;
+    autoUpdater.checkForUpdates().catch((err) => console.log('Update check failed:', err && err.message));
+  };
+  setTimeout(checkNow, 3000);
+  setInterval(checkNow, UPDATE_CHECK_MS);
+
+  // Kiosks stay on for days. A downloaded update that nobody restarted for goes in
+  // overnight, when the theaters are closed.
+  setInterval(() => {
+    const hour = new Date().getHours();
+    if (updateReadyToInstall && !isQuitting && NIGHT_INSTALL_HOURS.includes(hour)) {
+      console.log('Installing the downloaded update overnight');
+      gracefulShutdown();
+    }
+  }, 5 * 60 * 1000);
+
+  const tellAdmin = (payload) => {
+    if (adminWindow) adminWindow.webContents.send('update-status', payload);
+  };
+
   autoUpdater.on('checking-for-update', () => {
-    console.log('🔍 Checking for update...');
-    console.log('Repository: carsonmiller31/Royal-Theaters-Systems-Kiosk');
-    console.log('Current version:', app.getVersion());
-    if (adminWindow) {
-      adminWindow.webContents.send('update-status', { type: 'checking' });
-    }
+    console.log('Checking for update. Current version:', app.getVersion());
+    tellAdmin({ type: 'checking' });
   });
-  
+
   autoUpdater.on('update-available', (info) => {
-    console.log('✅ Update available:', info.version);
-    console.log('Update info:', JSON.stringify(info, null, 2));
-    pendingUpdateInfo = info;
-    showUpdateWindow();
-    if (adminWindow) {
-      adminWindow.webContents.send('update-status', { type: 'available', version: info.version });
-    }
+    console.log('Update available, downloading in the background:', info.version);
+    tellAdmin({ type: 'available', version: info.version });
   });
-  
+
   autoUpdater.on('update-not-available', (info) => {
-    console.log('❌ Update not available');
-    console.log('Current version:', app.getVersion());
-    console.log('Latest version checked:', info ? info.version : 'unknown');
-    console.log('Repository response:', JSON.stringify(info, null, 2));
-    if (adminWindow) {
-      adminWindow.webContents.send('update-status', { 
-        type: 'no-update', 
-        current: app.getVersion(), 
-        latest: info ? info.version : undefined 
-      });
-    }
+    console.log('No update. Current:', app.getVersion(), 'latest:', info ? info.version : 'unknown');
+    tellAdmin({ type: 'no-update', current: app.getVersion(), latest: info ? info.version : undefined });
   });
-  
+
   autoUpdater.on('error', (err) => {
-    console.log('💥 Auto-updater error:', err);
-    console.log('Error details:', JSON.stringify(err, null, 2));
-    if (adminWindow) {
-      adminWindow.webContents.send('update-status', { 
-        type: 'error', 
-        message: (err && err.message) ? err.message : String(err),
-        statusCode: err && err.statusCode,
-        code: err && err.code
-      });
-    }
+    console.log('Auto-updater error:', err && err.message);
+    tellAdmin({
+      type: 'error',
+      message: (err && err.message) ? err.message : String(err),
+      statusCode: err && err.statusCode,
+      code: err && err.code
+    });
   });
-  
+
   autoUpdater.on('download-progress', (progressObj) => {
-    console.log(`Download progress: ${progressObj.percent}%`);
-    if (updateWindow) {
-      updateWindow.webContents.send('download-progress', progressObj);
-    }
+    tellAdmin({ type: 'downloading', percent: Math.round(progressObj.percent) });
   });
-  
-  autoUpdater.on('update-downloaded', () => {
-    console.log('Update downloaded');
+
+  autoUpdater.on('update-downloaded', (info) => {
+    console.log('Update downloaded:', info && info.version);
     updateReadyToInstall = true;
-    if (updateWindow) {
-      updateWindow.webContents.send('update-downloaded');
+    pendingUpdateInfo = info;
+    tellAdmin({ type: 'downloaded', version: info && info.version });
+    // Ask once per version; Later means "next restart or tonight".
+    if (info && promptedVersion !== info.version) {
+      promptedVersion = info.version;
+      showUpdateWindow();
     }
   });
 }
@@ -386,7 +377,8 @@ function gracefulShutdown() {
     clearTimeout(forceQuitTimer);
     console.log('Performing graceful shutdown and installing update...');
     if (autoUpdater && typeof autoUpdater.quitAndInstall === 'function') {
-      autoUpdater.quitAndInstall(false, true);
+      // Silent install (no wizard), then start the kiosk again.
+      autoUpdater.quitAndInstall(true, true);
     } else {
       app.quit();
     }
@@ -703,6 +695,10 @@ guardedHandle('install-update', async () => {
 });
 
 guardedHandle('check-for-updates', async () => {
+  if (updateReadyToInstall) {
+    showUpdateWindow();
+    return { ok: true };
+  }
   try {
     console.log('🔍 Manual update check requested...');
     console.log('Current app version:', app.getVersion());

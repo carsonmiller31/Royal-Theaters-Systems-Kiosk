@@ -789,7 +789,15 @@
                         messageEl.className = 'success';
                         break;
                     case 'available':
-                        messageEl.textContent = `Update available: v${payload.version}. Opening updater...`;
+                        messageEl.textContent = `Update v${payload.version} found. Downloading in the background...`;
+                        messageEl.className = 'success';
+                        break;
+                    case 'downloading':
+                        messageEl.textContent = `Downloading update... ${payload.percent}%`;
+                        messageEl.className = 'success';
+                        break;
+                    case 'downloaded':
+                        messageEl.textContent = `Update v${payload.version} is ready. Restart to install it.`;
                         messageEl.className = 'success';
                         break;
                     case 'no-update':
